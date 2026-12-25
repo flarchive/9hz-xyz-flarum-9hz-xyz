@@ -1,0 +1,2312 @@
+app.initializers.add('9hz-xyz-9hz-xyz', () => {
+  const reg = (path) => flarum.reg.get('core', path);
+  const regDefault = (path) => {
+    const module = reg(path);
+    return module && module.default !== undefined ? module.default : module;
+  };
+  const extendModule = reg('common/extend');
+  const extend = extendModule.extend || (extendModule.default && extendModule.default.extend);
+  const override = extendModule.override || (extendModule.default && extendModule.default.override);
+  const DiscussionListItem = regDefault('forum/components/DiscussionListItem');
+  const IndexPage = regDefault('forum/components/IndexPage');
+  const Avatar = regDefault('common/components/Avatar');
+  const humanTime = regDefault('common/helpers/humanTime');
+  const Link = regDefault('common/components/Link');
+  const Button = regDefault('common/components/Button');
+  const ComposerState = regDefault('forum/states/ComposerState');
+  const Component = regDefault('common/Component');
+  const TextEditor = regDefault('common/components/TextEditor');
+  const DiscussionListState = regDefault('forum/states/DiscussionListState');
+  const loadDiscussionComposer = () => flarum.reg.asyncModuleImport('flarum/forum/components/DiscussionComposer');
+  const Navigation = regDefault('common/components/Navigation');
+  const NotificationsDropdown = regDefault('forum/components/NotificationsDropdown');
+  const DefaultResolver = regDefault('common/resolvers/DefaultResolver');
+  const IndexResolver = DefaultResolver;
+  const NewPostNotificationModule = flarum.reg.get('flarum-subscriptions', 'forum/components/NewPostNotification');
+  const NewPostNotification = NewPostNotificationModule && NewPostNotificationModule.default !== undefined
+    ? NewPostNotificationModule.default
+    : NewPostNotificationModule;
+
+  class Flarum9HzXyzIndexResolver extends IndexResolver {
+    makeKey() {
+      const params = Object.assign({}, m.route.param());
+      if (this.routeName === 'index' && !params.q) delete params.sort;
+
+      return this.routeName + JSON.stringify(params);
+    }
+  }
+
+  if (app.routes && app.routes.index) {
+    app.routes.index.resolverClass = Flarum9HzXyzIndexResolver;
+  }
+
+  let flarum9hzXyzIndexPage = null;
+  let flarum9hzXyzComposerModules = null;
+  let flarum9hzXyzComposerModulesPromise = null;
+  let flarum9hzXyzSortScrollRestore = null;
+  let flarum9hzXyzSortScrollRestoreObserver = null;
+  let flarum9hzXyzSortScrollResizeObserver = null;
+  let flarum9hzXyzSortScrollRestoreTimer = null;
+
+  // The home composer keeps focus in the body editor when entering fullscreen,
+  // instead of following DiscussionComposer's default title-field focus.
+  override('flarum/forum/components/Composer', 'focus', function (original) {
+    const homeComposer = flarum9hzXyzIndexPage && flarum9hzXyzIndexPage.flarum9hzXyzComposerState;
+
+    if (
+      homeComposer &&
+      this.state === homeComposer &&
+      this.state.position === ComposerState.Position.FULLSCREEN
+    ) {
+      const editor = this.$('.TextEditor-editor').first();
+      if (editor.length) {
+        editor.focus();
+        return;
+      }
+    }
+
+    return original();
+  });
+  const searchState = app.search && app.search.state ? app.search.state : app.search;
+  const originalChangeSort = searchState.changeSort;
+  const originalSearchParams = searchState.params;
+
+  app.notificationComponents.flarum9hzXyzDiscussionAuthorReply = NewPostNotification;
+
+  searchState.params = function () {
+    const params = originalSearchParams.call(this);
+
+    if (isHomepage() && !params.sort) {
+      return Object.assign({}, params, { sort: 'newest' });
+    }
+
+    return params;
+  };
+
+  // The card list renders each discussion's first post as its body, and the
+  // tags/likes on the card. Naming `include` on a list request turns off the API
+  // endpoint's default includes, which is exactly where firstPost, tags and
+  // firstPost.likes come from: after a sort switch the list therefore arrived
+  // without any post payload, and any card whose first post was not already in
+  // the store rendered with an empty body. Ask for the endpoint defaults again
+  // and name the relationships the cards need explicitly, so every sort mode
+  // gets complete cards.
+  const homepageFeedIncludes = ['tags', 'firstPost', 'firstPost.likes'];
+
+  extend(DiscussionListState.prototype, 'requestParams', function (params) {
+    if (!params || typeof params !== 'object') return;
+
+    const includes = Array.isArray(params.include)
+      ? params.include.slice()
+      : typeof params.include === 'string' && params.include !== ''
+        ? params.include.split(',')
+        : [];
+
+    homepageFeedIncludes.forEach((include) => {
+      if (!includes.includes(include)) includes.push(include);
+    });
+
+    params.include = includes;
+    params.withDefaultIncludes = true;
+  });
+
+  function showLoginModal() {
+    app.modal.show(() => flarum.reg.asyncModuleImport('flarum/forum/components/LogInModal'));
+  }
+
+  function synchronizeHomepageDiscussionList(page, params = searchState.params()) {
+    const listParams = Object.assign({}, params, {
+      sort: params.sort || 'newest',
+    });
+    const paramsKey = JSON.stringify(listParams);
+
+    if (page?.flarum9hzXyzDiscussionParamsKey === paramsKey) return;
+    if (page) page.flarum9hzXyzDiscussionParamsKey = paramsKey;
+
+    app.discussions.refreshParams(listParams, 1);
+  }
+
+  extend('flarum/forum/components/NotificationGrid', 'notificationTypes', function (items) {
+    items.add('flarum9hzXyzDiscussionAuthorReply', {
+      name: 'flarum9hzXyzDiscussionAuthorReply',
+      icon: 'fas fa-reply',
+      label: '有人回复了我的主题',
+    });
+  });
+
+  extend('flarum/forum/components/Composer', 'controlItems', function (items) {
+    if (!window.matchMedia('(max-width: 767px)').matches) return;
+    if (this.state.position !== ComposerState.Position.FULLSCREEN) return;
+
+    items.add(
+      'flarum9hzXyzMobileClose',
+      m(Button, {
+        icon: 'fas fa-times',
+        title: '关闭发帖编辑器',
+        'aria-label': '关闭发帖编辑器',
+        onclick: this.state.close.bind(this.state),
+        className: 'Button Button--icon Button--link',
+        itemClassName: 'App-backControl Flarum9HzXyz-mobileComposerCloseControl',
+      })
+    );
+  });
+
+  searchState.changeSort = function (sort) {
+    if (!isHomepage()) return originalChangeSort.call(this, sort);
+
+    const params = this.params();
+    if ((params.sort || 'newest') === sort) return;
+
+    const scrollTop = window.scrollY;
+    params.sort = sort;
+    const previousRootMinHeight = flarum9hzXyzSortScrollRestore
+      ? flarum9hzXyzSortScrollRestore.previousRootMinHeight
+      : document.documentElement.style.minHeight;
+    if (flarum9hzXyzSortScrollRestoreTimer) window.clearTimeout(flarum9hzXyzSortScrollRestoreTimer);
+    if (flarum9hzXyzSortScrollRestoreObserver) {
+      flarum9hzXyzSortScrollRestoreObserver.disconnect();
+      flarum9hzXyzSortScrollRestoreObserver = null;
+    }
+    if (flarum9hzXyzSortScrollResizeObserver) {
+      flarum9hzXyzSortScrollResizeObserver.disconnect();
+      flarum9hzXyzSortScrollResizeObserver = null;
+    }
+    flarum9hzXyzSortScrollRestore = scrollTop > 0
+      ? {
+          scrollTop,
+          previousRootMinHeight,
+        }
+      : null;
+    if (flarum9hzXyzSortScrollRestore) {
+      document.documentElement.style.minHeight = `${scrollTop + window.innerHeight}px`;
+    } else {
+      document.documentElement.style.minHeight = previousRootMinHeight;
+    }
+    synchronizeHomepageDiscussionList(flarum9hzXyzIndexPage, params);
+    m.route.set(app.route(app.current.get('routeName'), params));
+
+    if (sort === 'newest') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('sort')) {
+        url.searchParams.delete('sort');
+        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    }
+
+    initializeHomeSortScrollRestoration();
+
+    if (flarum9hzXyzSortScrollRestore) {
+      const restore = flarum9hzXyzSortScrollRestore;
+      flarum9hzXyzSortScrollRestoreTimer = window.setTimeout(() => {
+        if (flarum9hzXyzSortScrollRestore === restore) {
+          clearHomeSortScrollRestore(restore, true);
+        }
+      }, 10000);
+    }
+  };
+
+  initializePostBodyEnhancements();
+  initializeMobileSiteTitle();
+  initializeExternalLinks();
+  initializeBackToTop();
+  window.setTimeout(initializeNotificationCountPolling, 0);
+
+  function initializeBackToTop() {
+    const desktopButtonSize = 42;
+    const contentGap = 24;
+    const button = document.createElement('button');
+    button.className = 'Flarum9HzXyz-backToTop';
+    button.type = 'button';
+    button.setAttribute('aria-label', '回到顶部');
+    button.title = '回到顶部';
+    button.hidden = true;
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 5 11l1.41 1.41L11 7.83V20h2V7.83l4.59 4.58L19 11z"/></svg>';
+
+    const updatePosition = () => {
+      if (window.matchMedia('(max-width: 852px)').matches) {
+        button.style.removeProperty('right');
+        return;
+      }
+
+      if (!isHomepage()) {
+        button.style.right = '24px';
+        return;
+      }
+
+      const content = document.querySelector('.IndexPage-results');
+      if (!content) {
+        button.style.right = '24px';
+        return;
+      }
+
+      const right =
+        document.documentElement.clientWidth -
+        content.getBoundingClientRect().right -
+        desktopButtonSize -
+        contentGap;
+      button.style.right = `${Math.max(16, right)}px`;
+    };
+
+    let positionUpdateScheduled = false;
+    const schedulePositionUpdate = () => {
+      if (positionUpdateScheduled) return;
+      positionUpdateScheduled = true;
+      window.requestAnimationFrame(() => {
+        positionUpdateScheduled = false;
+        updatePosition();
+      });
+    };
+
+    const updateVisibility = () => {
+      button.hidden = window.scrollY <= 240;
+    };
+
+    button.addEventListener('click', () => {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        window.scrollTo(0, 0);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+
+    window.addEventListener('scroll', updateVisibility, { passive: true });
+    window.addEventListener('resize', schedulePositionUpdate);
+    window.addEventListener('pageshow', () => {
+      updateVisibility();
+      schedulePositionUpdate();
+    });
+    document.body.appendChild(button);
+    const observer = new MutationObserver(schedulePositionUpdate);
+    observer.observe(document.body, { childList: true, subtree: true });
+    updatePosition();
+    updateVisibility();
+  }
+
+  function initializeExternalLinks() {
+    document.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target : event.target.parentElement;
+      const link = target && target.closest('a[href]');
+      if (!link) return;
+
+      let url;
+      try {
+        url = new URL(link.href, window.location.href);
+      } catch {
+        return;
+      }
+
+      if (!['http:', 'https:'].includes(url.protocol) || url.origin === window.location.origin) return;
+
+      link.target = '_blank';
+      link.relList.add('noopener');
+    }, true);
+  }
+
+  function initializeMobileSiteTitle() {
+    const appendTitle = () => {
+      if (document.querySelector('.Flarum9HzXyz-mobileSiteTitleContainer')) return true;
+
+      const title = document.querySelector('.App-header .Header-title');
+      const navigation = document.getElementById('app-navigation');
+      if (!title || !navigation) return false;
+
+      title.classList.add('Flarum9HzXyz-siteTitle');
+
+      const container = document.createElement('div');
+      container.className = 'Flarum9HzXyz-mobileSiteTitleContainer';
+
+      const mobileTitle = title.cloneNode(true);
+      mobileTitle.classList.add('Flarum9HzXyz-mobileSiteTitle');
+      mobileTitle.classList.add('Flarum9HzXyz-siteTitle');
+      mobileTitle.removeAttribute('id');
+      mobileTitle.querySelectorAll('[id]').forEach((element) => element.removeAttribute('id'));
+      container.appendChild(mobileTitle);
+      navigation.appendChild(container);
+
+      return true;
+    };
+
+    const observer = new MutationObserver(() => {
+      appendTitle();
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    appendTitle();
+  }
+
+  function addPostTextSpacing(body) {
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const parent = node.parentElement;
+        if (
+          !parent ||
+          parent.closest('pre, code, script, style, textarea, input, button, [contenteditable="true"]')
+        ) {
+          return NodeFilter.FILTER_REJECT;
+        }
+
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+
+    let node = walker.nextNode();
+    while (node) {
+      const originalText = node.nodeValue || '';
+      const spacedText = originalText
+        .replace(/([\u3400-\u9fff])(?=[A-Za-z0-9])/g, '$1 ')
+        .replace(/([A-Za-z0-9])(?=[\u3400-\u9fff])/g, '$1 ');
+
+      if (spacedText !== originalText) node.nodeValue = spacedText;
+      node = walker.nextNode();
+    }
+  }
+
+  function fallbackCopyText(text) {
+    if (typeof document.execCommand !== 'function') return false;
+
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+
+    try {
+      textarea.select();
+      return document.execCommand('copy');
+    } finally {
+      textarea.remove();
+    }
+  }
+
+  function setCopyButtonStatus(button, status, label) {
+    window.clearTimeout(button.flarum9hzXyzCopyTimeout);
+    button.textContent = label;
+    button.setAttribute('aria-label', label);
+    button.classList.toggle('isCopied', status === 'success');
+    button.classList.toggle('hasCopyError', status === 'error');
+    button.flarum9hzXyzCopyTimeout = window.setTimeout(() => {
+      button.textContent = '复制';
+      button.setAttribute('aria-label', '复制代码');
+      button.classList.remove('isCopied', 'hasCopyError');
+    }, 2000);
+  }
+
+  function initializeCodeCopyButtons(body) {
+    body.querySelectorAll('pre').forEach((pre) => {
+      if (pre.querySelector('.Flarum9HzXyz-copyCodeButton')) return;
+
+      const button = document.createElement('button');
+      button.className = 'Flarum9HzXyz-copyCodeButton';
+      button.type = 'button';
+      button.textContent = '复制';
+      button.setAttribute('aria-label', '复制代码');
+      button.addEventListener('click', async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+
+        const code = pre.querySelector('code') || pre;
+        const copy = code.cloneNode(true);
+        copy.querySelectorAll('.Flarum9HzXyz-copyCodeButton').forEach((copyButton) => copyButton.remove());
+        const text = copy.textContent || '';
+        button.disabled = true;
+
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            try {
+              await navigator.clipboard.writeText(text);
+            } catch (error) {
+              if (!fallbackCopyText(text)) throw error;
+            }
+          } else if (!fallbackCopyText(text)) {
+            throw new Error('Clipboard access is unavailable.');
+          }
+
+          setCopyButtonStatus(button, 'success', '已复制');
+        } catch (error) {
+          console.error('无法复制代码块内容。', error);
+          setCopyButtonStatus(button, 'error', '复制失败');
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      pre.appendChild(button);
+    });
+  }
+
+  function insertGalleryAtFirstImage(body, img, gallery) {
+    const paragraph = img.closest('p');
+    if (!paragraph || !paragraph.parentNode) {
+      const imageUnit = img.parentElement && img.parentElement.tagName === 'A' ? img.parentElement : img;
+      if (imageUnit.parentNode) imageUnit.parentNode.insertBefore(gallery, imageUnit);
+      else body.appendChild(gallery);
+      return;
+    }
+
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    range.setEndBefore(img);
+    const leadingContent = range.extractContents();
+    removeTrailingImageSeparators(leadingContent);
+    const hasLeadingContent =
+      leadingContent.textContent.trim() || leadingContent.querySelector('img, video, iframe, table');
+
+    if (hasLeadingContent) {
+      const leadingParagraph = paragraph.cloneNode(false);
+      leadingParagraph.appendChild(leadingContent);
+      paragraph.parentNode.insertBefore(leadingParagraph, paragraph);
+    }
+
+    paragraph.parentNode.insertBefore(gallery, paragraph);
+  }
+
+  function removeLeadingImageSeparators(node) {
+    while (node.firstChild) {
+      const first = node.firstChild;
+      if (first.nodeType === Node.TEXT_NODE && !first.textContent.trim()) node.removeChild(first);
+      else if (first.nodeType === Node.ELEMENT_NODE && first.tagName === 'BR') node.removeChild(first);
+      else break;
+    }
+  }
+
+  function removeTrailingImageSeparators(node) {
+    while (node.lastChild) {
+      const last = node.lastChild;
+      if (last.nodeType === Node.TEXT_NODE && !last.textContent.trim()) node.removeChild(last);
+      else if (last.nodeType === Node.ELEMENT_NODE && last.tagName === 'BR') node.removeChild(last);
+      else break;
+    }
+  }
+
+  function imageSource(img) {
+    const link = img.closest('a');
+    return img.currentSrc || img.src || (link && link.href) || img.getAttribute('data-src') || '';
+  }
+
+  function isImageSeparator(node) {
+    if (node.nodeType === Node.TEXT_NODE) return !node.textContent.trim();
+    if (node.nodeType === Node.COMMENT_NODE) return true;
+    if (node.nodeType !== Node.ELEMENT_NODE) return false;
+    if (node.tagName === 'BR') return true;
+    if (['IMG', 'VIDEO', 'IFRAME', 'TABLE', 'HR', 'INPUT'].includes(node.tagName)) return false;
+
+    return [...node.childNodes].every(isImageSeparator);
+  }
+
+  function imagesAreAdjacent(first, second) {
+    const range = document.createRange();
+    range.setStartAfter(first);
+    range.setEndBefore(second);
+    return [...range.cloneContents().childNodes].every(isImageSeparator);
+  }
+
+  function galleryLayoutClass(count) {
+    if (count === 1) return 'isSingleImage';
+    if (count === 2) return 'isTwoImages';
+    if (count === 3) return 'isThreeImages';
+    if (count >= 5) return 'isManyImages';
+    return 'isGridImages';
+  }
+
+  function openImageViewer(images, startIndex, trigger) {
+    if (!images.length) return;
+
+    let index = Math.min(Math.max(startIndex, 0), images.length - 1);
+    const overlay = document.createElement('div');
+    overlay.className = 'Flarum9HzXyz-imageViewer';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', '图片查看器');
+
+    const closeButton = document.createElement('button');
+    closeButton.className = 'Flarum9HzXyz-imageViewer-close';
+    closeButton.type = 'button';
+    closeButton.setAttribute('aria-label', '关闭图片');
+    closeButton.textContent = '×';
+
+    const image = document.createElement('img');
+    image.className = 'Flarum9HzXyz-imageViewer-image';
+
+    const caption = document.createElement('div');
+    caption.className = 'Flarum9HzXyz-imageViewer-caption';
+
+    const counter = document.createElement('div');
+    counter.className = 'Flarum9HzXyz-imageViewer-counter';
+
+    const previous = document.createElement('button');
+    previous.className = 'Flarum9HzXyz-imageViewer-arrow isPrevious';
+    previous.type = 'button';
+    previous.setAttribute('aria-label', '上一张图片');
+    previous.textContent = '‹';
+
+    const next = document.createElement('button');
+    next.className = 'Flarum9HzXyz-imageViewer-arrow isNext';
+    next.type = 'button';
+    next.setAttribute('aria-label', '下一张图片');
+    next.textContent = '›';
+
+    const previousOverflow = document.body.style.overflow;
+    let touchStart = null;
+
+    function renderImage() {
+      const current = images[index];
+      image.src = current.src;
+      image.alt = current.alt;
+      caption.textContent = current.caption;
+      caption.hidden = !current.caption;
+      counter.textContent = `${index + 1} / ${images.length}`;
+      previous.hidden = images.length < 2;
+      next.hidden = images.length < 2;
+    }
+
+    function close() {
+      overlay.remove();
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', onKeydown);
+      trigger.focus();
+    }
+
+    function onKeydown(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close();
+      } else if (event.key === 'ArrowLeft' && images.length > 1) {
+        event.preventDefault();
+        index = (index - 1 + images.length) % images.length;
+        renderImage();
+      } else if (event.key === 'ArrowRight' && images.length > 1) {
+        event.preventDefault();
+        index = (index + 1) % images.length;
+        renderImage();
+      }
+    }
+
+    overlay.addEventListener(
+      'touchstart',
+      (event) => {
+        if (event.touches.length !== 1 || event.target.closest('button')) {
+          touchStart = null;
+          return;
+        }
+
+        const touch = event.touches[0];
+        touchStart = { x: touch.clientX, y: touch.clientY };
+      },
+      { passive: true }
+    );
+    overlay.addEventListener(
+      'touchend',
+      (event) => {
+        if (!touchStart || images.length < 2) return;
+
+        const touch = event.changedTouches[0];
+        const deltaX = touch.clientX - touchStart.x;
+        const deltaY = touch.clientY - touchStart.y;
+        touchStart = null;
+
+        if (Math.abs(deltaX) < 48 || Math.abs(deltaX) < Math.abs(deltaY) * 1.25) return;
+
+        index = (index + (deltaX < 0 ? 1 : -1) + images.length) % images.length;
+        renderImage();
+      },
+      { passive: true }
+    );
+    overlay.addEventListener('touchcancel', () => {
+      touchStart = null;
+    });
+
+    previous.addEventListener('click', () => {
+      index = (index - 1 + images.length) % images.length;
+      renderImage();
+    });
+    next.addEventListener('click', () => {
+      index = (index + 1) % images.length;
+      renderImage();
+    });
+    closeButton.addEventListener('click', close);
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) close();
+    });
+
+    overlay.append(closeButton, image, caption, counter, previous, next);
+    document.body.appendChild(overlay);
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKeydown);
+    renderImage();
+    closeButton.focus();
+  }
+
+  function activateFormatterScripts(body) {
+    if (!body.matches('.Flarum9HzXyz-excerpt, .Flarum9HzXyz-fullContent, .Flarum9HzXyz-replyContent')) return;
+
+    body.querySelectorAll('script').forEach((originalScript) => {
+      if (originalScript.hasAttribute('data-flarum-9hz-xyz-activated')) return;
+
+      const activeScript = document.createElement('script');
+      Array.from(originalScript.attributes).forEach((attribute) => {
+        activeScript.setAttribute(attribute.name, attribute.value);
+      });
+      activeScript.setAttribute('data-flarum-9hz-xyz-activated', '');
+      activeScript.textContent = originalScript.textContent;
+      originalScript.replaceWith(activeScript);
+    });
+
+    highlightCodeBlocks(body);
+  }
+
+  function highlightCodeBlocks(body) {
+    const highlight = () => {
+      if (window.hljsLoader) window.hljsLoader.highlightBlocks(body);
+    };
+
+    if (window.hljsLoader) {
+      highlight();
+      return;
+    }
+
+    body.querySelectorAll('script[data-hljs-style]').forEach((script) => {
+      if (script.hasAttribute('data-flarum-9hz-xyz-highlight-listener')) return;
+
+      script.setAttribute('data-flarum-9hz-xyz-highlight-listener', '');
+      script.addEventListener('load', highlight, { once: true });
+    });
+  }
+
+  function processPostBody(body) {
+    if (!body) return;
+
+    addPostTextSpacing(body);
+    initializeCodeCopyButtons(body);
+    activateFormatterScripts(body);
+
+    const images = [...body.querySelectorAll('img')].filter(
+      (img) => !img.closest('.Flarum9HzXyz-imageGallery')
+    );
+    if (!images.length) return;
+
+    const imageParagraphs = new Set(images.map((img) => img.closest('p')).filter(Boolean));
+    const imageGroups = [];
+    images.forEach((img) => {
+      const currentGroup = imageGroups[imageGroups.length - 1];
+      if (currentGroup && imagesAreAdjacent(currentGroup[currentGroup.length - 1], img)) {
+        currentGroup.push(img);
+      } else {
+        imageGroups.push([img]);
+      }
+    });
+
+    const viewerImages = [];
+    imageGroups.forEach((imageGroup) => {
+      const gallery = document.createElement('div');
+      gallery.className = `Flarum9HzXyz-imageGallery ${galleryLayoutClass(imageGroup.length)}`;
+      if (imageGroup.length >= 5 && imageGroup.length <= 9) {
+        gallery.classList.add(`has${imageGroup.length}Images`);
+      }
+      if (imageGroup.length > 9) gallery.classList.add('hasMoreImages');
+      for (let index = 1; index < imageGroup.length; index++) {
+        const range = document.createRange();
+        range.setStartAfter(imageGroup[index - 1]);
+        range.setEndBefore(imageGroup[index]);
+        range.deleteContents();
+      }
+      insertGalleryAtFirstImage(body, imageGroup[0], gallery);
+
+      imageGroup.forEach((img, groupIndex) => {
+        const existingCaption = img.closest('figure')?.querySelector('figcaption')?.textContent.trim();
+        const figure = document.createElement('figure');
+        figure.className = 'Flarum9HzXyz-imageFigure';
+
+        const link = img.parentElement && img.parentElement.tagName === 'A' ? img.parentElement : null;
+        if (link) {
+          link.classList.add('Flarum9HzXyz-imageLink');
+          link.removeAttribute('data-fancybox');
+          figure.appendChild(link);
+        } else {
+          figure.appendChild(img);
+        }
+
+        const image = figure.querySelector('img');
+        image.classList.add('Flarum9HzXyz-contentImage');
+        image.loading = 'lazy';
+        image.draggable = false;
+
+        const captionText = image.getAttribute('data-caption') || existingCaption || image.title || image.alt;
+        const visibleCaption = captionText.trim() === 'Image description' ? '' : captionText;
+        if (!image.alt && visibleCaption) image.alt = visibleCaption;
+        if (imageGroup.length === 1 && visibleCaption) {
+          const caption = document.createElement('figcaption');
+          caption.className = 'Flarum9HzXyz-imageCaption';
+          caption.textContent = visibleCaption;
+          figure.appendChild(caption);
+        }
+
+        const viewerIndex = viewerImages.length;
+        viewerImages.push({
+          src: imageSource(image),
+          alt: image.alt || '',
+          caption: visibleCaption,
+        });
+
+        figure.tabIndex = 0;
+        figure.setAttribute('role', 'button');
+        figure.setAttribute(
+          'aria-label',
+          groupIndex === 8 && imageGroup.length > 9
+            ? `查看图片 ${groupIndex + 1}，另有 ${imageGroup.length - 9} 张图片`
+            : `查看图片 ${groupIndex + 1}`
+        );
+        if (groupIndex === 8 && imageGroup.length > 9) {
+          const overflow = document.createElement('span');
+          overflow.className = 'Flarum9HzXyz-imageOverflow';
+          overflow.textContent = `+${imageGroup.length - 9}`;
+          figure.appendChild(overflow);
+        }
+        figure.addEventListener('click', (event) => {
+          event.preventDefault();
+          openImageViewer(viewerImages, viewerIndex, figure);
+        });
+        figure.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            openImageViewer(viewerImages, viewerIndex, figure);
+          }
+        });
+
+        gallery.appendChild(figure);
+      });
+    });
+
+    imageParagraphs.forEach((paragraph) => {
+      removeLeadingImageSeparators(paragraph);
+      if (paragraph.parentNode && !paragraph.textContent.trim() && !paragraph.querySelector('img, video, iframe, table')) {
+        paragraph.parentNode.removeChild(paragraph);
+      }
+    });
+  }
+
+  function initializePostBodyEnhancements() {
+    extend('flarum/forum/components/CommentPost', 'refreshContent', function () {
+      const body = this.$('.Post-body')[0];
+      processPostBody(body);
+      if (body) highlightCodeBlocks(body);
+    });
+
+    const observer = new MutationObserver((mutations) => {
+      const postBodies = new Set();
+
+      mutations.forEach((mutation) => {
+        const target = mutation.target.nodeType === Node.ELEMENT_NODE
+          ? mutation.target
+          : mutation.target.parentElement;
+        const containingBody = target && target.closest('.Post-body');
+        if (containingBody) postBodies.add(containingBody);
+
+        mutation.addedNodes.forEach((node) => {
+          if (node.nodeType !== Node.ELEMENT_NODE) return;
+          if (node.matches('.Post-body')) postBodies.add(node);
+          const ancestorBody = node.closest('.Post-body');
+          if (ancestorBody) postBodies.add(ancestorBody);
+          node.querySelectorAll('.Post-body').forEach((body) => postBodies.add(body));
+        });
+      });
+
+      postBodies.forEach(processPostBody);
+    });
+
+    observer.observe(document.body, { childList: true, subtree: true });
+    document.querySelectorAll('.Post-body').forEach(processPostBody);
+  }
+
+  function isHomepage() {
+    return app.current.get('routeName') === 'index' && !m.route.param('q');
+  }
+
+  function vnodeHasClass(vnode, className) {
+    if (!vnode || typeof vnode !== 'object') return false;
+    if (Array.isArray(vnode)) return vnode.some((child) => vnodeHasClass(child, className));
+
+    const classes = vnode.attrs && vnode.attrs.className;
+    return typeof classes === 'string' && classes.split(/\s+/).includes(className);
+  }
+
+  function moveHomepageComposerAndWrapFeed(vnode) {
+    const feedChildren = [];
+    const otherChildren = [];
+    const contentChildren = Array.isArray(vnode.children)
+      ? vnode.children
+      : vnode.children == null
+        ? []
+        : [vnode.children];
+
+    contentChildren.forEach((child) => {
+      if (vnodeHasClass(child, 'Flarum9HzXyz-composerModal') || vnodeHasClass(child, 'Flarum9HzXyz-mobilePostControl')) {
+        otherChildren.push(child);
+      } else {
+        feedChildren.push(child);
+      }
+    });
+
+    if (!feedChildren.some((child) => vnodeHasClass(child, 'IndexPage-toolbar'))) return;
+
+    vnode.children = [m('div.Flarum9HzXyz-cardGroup', feedChildren), ...otherChildren];
+  }
+
+  function scheduleHomeToolbarPositioning(page) {
+    if (page.flarum9hzXyzToolbarPositionFrame) return;
+
+    page.flarum9hzXyzToolbarPositionFrame = window.requestAnimationFrame(() => {
+      page.flarum9hzXyzToolbarPositionFrame = null;
+
+      const indexPage = page.flarum9hzXyzIndexElement;
+      if (!indexPage || !indexPage.isConnected || window.matchMedia('(max-width: 767px)').matches) return;
+
+      const group = indexPage.querySelector('.Flarum9HzXyz-cardGroup');
+      const toolbar = group && group.querySelector('.IndexPage-toolbar');
+      const view = toolbar && toolbar.querySelector('.IndexPage-toolbar-view');
+      const action = toolbar && toolbar.querySelector('.IndexPage-toolbar-action');
+      const card = group && group.querySelector(
+        '.DiscussionList > .DiscussionList-discussions > .DiscussionListItem, .DiscussionList > .DiscussionList-discussions > li'
+      );
+      if (!group || !toolbar || !view || !action || !card || !group.parentElement) return;
+
+      const gap = 12;
+      const screenMargin = 12;
+      const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+      const cardWidth = Math.floor(
+        Math.max(
+          0,
+          Math.min(720, viewportWidth - view.offsetWidth - action.offsetWidth - gap * 2 - screenMargin * 2)
+        )
+      );
+      const groupWidth = view.offsetWidth + gap + cardWidth + gap + action.offsetWidth;
+      const groupLeft = Math.max(screenMargin, (viewportWidth - groupWidth) / 2);
+      const cardStart = view.offsetWidth + gap;
+      const parentLeft = group.parentElement.getBoundingClientRect().left;
+      const layout = [
+        [group.style, 'width', `${groupWidth}px`],
+        [group.style, 'marginLeft', `${groupLeft - parentLeft}px`],
+        [group.style, 'marginRight', '0px'],
+        [toolbar.style, 'left', `${groupLeft}px`],
+        [toolbar.style, 'right', 'auto'],
+        [toolbar.style, 'width', `${groupWidth}px`],
+        [view.style, 'left', '0px'],
+        [action.style, 'left', `${cardStart + cardWidth + gap}px`],
+      ];
+      let layoutChanged = false;
+
+      layout.forEach(([style, property, value]) => {
+        if (style[property] !== value) {
+          style[property] = value;
+          layoutChanged = true;
+        }
+      });
+
+      const cardWidthValue = `${cardWidth}px`;
+      const cardStartValue = `${cardStart}px`;
+      if (group.style.getPropertyValue('--flarum-9hz-xyz-card-width') !== cardWidthValue) {
+        group.style.setProperty('--flarum-9hz-xyz-card-width', cardWidthValue);
+        layoutChanged = true;
+      }
+      if (group.style.getPropertyValue('--flarum-9hz-xyz-card-start') !== cardStartValue) {
+        group.style.setProperty('--flarum-9hz-xyz-card-start', cardStartValue);
+        layoutChanged = true;
+      }
+      if (layoutChanged) {
+        scheduleHomeToolbarPositioning(page);
+        return;
+      }
+
+      const cardRect = card.getBoundingClientRect();
+      if (page.flarum9hzXyzToolbarFixedTop === undefined) {
+        const header = document.getElementById('header');
+        const minTop = (header ? header.getBoundingClientRect().bottom : 0) + 12;
+        const maxTop = Math.max(minTop, window.innerHeight - Math.max(view.offsetHeight, action.offsetHeight) - 12);
+        page.flarum9hzXyzToolbarFixedTop = Math.max(minTop, Math.min(cardRect.top, maxTop));
+      }
+
+      toolbar.style.top = `${page.flarum9hzXyzToolbarFixedTop}px`;
+      view.style.left = '0px';
+      action.style.left = `${cardStart + cardWidth + gap}px`;
+    });
+  }
+
+  function initializeHomeToolbarPositioning(page) {
+    const indexPage = document.querySelector('.IndexPage.Flarum9HzXyz-homeIndex');
+    if (!indexPage) return;
+
+    page.flarum9hzXyzIndexElement = indexPage;
+    const schedule = () => scheduleHomeToolbarPositioning(page);
+    page.flarum9hzXyzToolbarMutationObserver = new MutationObserver(schedule);
+    page.flarum9hzXyzToolbarMutationObserver.observe(indexPage, { childList: true, subtree: true });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      page.flarum9hzXyzToolbarResizeObserver = new ResizeObserver(schedule);
+      page.flarum9hzXyzToolbarResizeObserver.observe(indexPage);
+      const group = indexPage.querySelector('.Flarum9HzXyz-cardGroup');
+      if (group) page.flarum9hzXyzToolbarResizeObserver.observe(group);
+      const toolbar = indexPage.querySelector('.IndexPage-toolbar');
+      const view = toolbar && toolbar.querySelector('.IndexPage-toolbar-view');
+      const action = toolbar && toolbar.querySelector('.IndexPage-toolbar-action');
+      if (view) page.flarum9hzXyzToolbarResizeObserver.observe(view);
+      if (action) page.flarum9hzXyzToolbarResizeObserver.observe(action);
+    }
+
+    window.addEventListener('resize', schedule);
+    page.flarum9hzXyzToolbarResizeHandler = schedule;
+    schedule();
+  }
+
+  function initializeHomeSortScrollRestoration() {
+    const pending = flarum9hzXyzSortScrollRestore;
+    const results = document.querySelector('.IndexPage.Flarum9HzXyz-homeIndex .IndexPage-results');
+    if (!pending || !results) return;
+
+    if (flarum9hzXyzSortScrollRestoreObserver) {
+      flarum9hzXyzSortScrollRestoreObserver.disconnect();
+    }
+    if (flarum9hzXyzSortScrollResizeObserver) {
+      flarum9hzXyzSortScrollResizeObserver.disconnect();
+    }
+
+    let observer;
+    const restoreWhenReady = () => {
+      if (flarum9hzXyzSortScrollRestore !== pending) {
+        observer.disconnect();
+        if (flarum9hzXyzSortScrollRestoreObserver === observer) flarum9hzXyzSortScrollRestoreObserver = null;
+        return;
+      }
+      if (!isHomepage()) {
+        clearHomeSortScrollRestore(pending, false);
+        return;
+      }
+
+      const hasDiscussions = results.querySelector('.DiscussionList-discussions > li');
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      if (maxScroll >= pending.scrollTop) window.scrollTo(0, pending.scrollTop);
+
+      const appRoot = document.getElementById('app');
+      const appRect = appRoot && appRoot.getBoundingClientRect();
+      const contentMaxScroll = appRect
+        ? Math.max(0, appRect.bottom + window.scrollY - window.innerHeight)
+        : 0;
+      if (hasDiscussions && contentMaxScroll >= pending.scrollTop) {
+        clearHomeSortScrollRestore(pending, true);
+      }
+    };
+
+    observer = new MutationObserver(restoreWhenReady);
+    flarum9hzXyzSortScrollRestoreObserver = observer;
+    observer.observe(results, { childList: true, subtree: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      flarum9hzXyzSortScrollResizeObserver = new ResizeObserver(restoreWhenReady);
+      flarum9hzXyzSortScrollResizeObserver.observe(document.getElementById('app') || results);
+    }
+    restoreWhenReady();
+  }
+
+  function clearHomeSortScrollRestore(pending, restoreScroll) {
+    if (flarum9hzXyzSortScrollRestore !== pending) return;
+
+    document.documentElement.style.minHeight = pending.previousRootMinHeight;
+    flarum9hzXyzSortScrollRestore = null;
+    if (flarum9hzXyzSortScrollRestoreTimer) {
+      window.clearTimeout(flarum9hzXyzSortScrollRestoreTimer);
+      flarum9hzXyzSortScrollRestoreTimer = null;
+    }
+    if (flarum9hzXyzSortScrollRestoreObserver) {
+      flarum9hzXyzSortScrollRestoreObserver.disconnect();
+      flarum9hzXyzSortScrollRestoreObserver = null;
+    }
+    if (flarum9hzXyzSortScrollResizeObserver) {
+      flarum9hzXyzSortScrollResizeObserver.disconnect();
+      flarum9hzXyzSortScrollResizeObserver = null;
+    }
+
+    if (restoreScroll) {
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      window.scrollTo(0, Math.min(pending.scrollTop, maxScroll));
+    }
+  }
+
+  function initializeNotificationCountPolling() {
+    if (app.flarum9hzXyzNotificationCountTimer) return;
+
+    const configuredInterval = Number(app.forum.attribute('flarum9hzXyzPollInterval'));
+    const intervalSeconds = Number.isFinite(configuredInterval)
+      ? Math.max(5, Math.min(3600, configuredInterval))
+      : 30;
+
+    app.flarum9hzXyzNotificationCountTimer = window.setInterval(() => {
+      if (app.session.user && document.visibilityState === 'visible') {
+        refreshNotificationCounts();
+      }
+    }, intervalSeconds * 1000);
+  }
+
+  function refreshNotificationCounts() {
+    if (app.flarum9hzXyzNotificationCountRequest || !app.session.user) return;
+
+    const userId = String(app.session.user.id());
+    app.flarum9hzXyzNotificationCountRequest = app
+      .request({
+        method: 'GET',
+        url: `${app.forum.attribute('apiUrl')}/users/${encodeURIComponent(userId)}`,
+        timeout: 10000,
+        errorHandler: () => {},
+      })
+      .then((payload) => {
+        if (!app.session.user || String(app.session.user.id()) !== userId) return;
+
+        app.store.pushPayload(payload);
+        m.redraw();
+      })
+      .catch(() => {
+        // Keep the last successful notification counts and retry next interval.
+      })
+      .finally(() => {
+        app.flarum9hzXyzNotificationCountRequest = null;
+      });
+  }
+
+  function initializeUnreadPolling(page) {
+    if (!app.session.user || !isHomepage() || page.flarum9hzXyzPollTimer) return;
+
+    const configuredInterval = Number(app.forum.attribute('flarum9hzXyzPollInterval'));
+    const intervalSeconds = Number.isFinite(configuredInterval)
+      ? Math.max(5, Math.min(3600, configuredInterval))
+      : 30;
+
+    page.flarum9hzXyzUnreadSince = Date.now() - 1000;
+    page.flarum9hzXyzUnreadCount = 0;
+    page.flarum9hzXyzUnreadLoading = false;
+    page.flarum9hzXyzNewDiscussions = [];
+    page.flarum9hzXyzPollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && isHomepage()) {
+        pollUnreadDiscussionCount(page);
+      }
+    }, intervalSeconds * 1000);
+  }
+
+  function getDisplayedDiscussionIds(page) {
+    const ids = new Set();
+    const pages = app.discussions && typeof app.discussions.getPages === 'function'
+      ? app.discussions.getPages()
+      : [];
+
+    pages.forEach((discussionPage) => {
+      (discussionPage.items || []).forEach((discussion) => {
+        if (discussion && typeof discussion.id === 'function') {
+          ids.add(String(discussion.id()));
+        }
+      });
+    });
+
+    (page.flarum9hzXyzNewDiscussions || []).forEach((discussion) => {
+      if (discussion && typeof discussion.id === 'function') {
+        ids.add(String(discussion.id()));
+      }
+    });
+
+    return ids;
+  }
+
+  function pollUnreadDiscussionCount(page) {
+    if (page.flarum9hzXyzPollRequest) return page.flarum9hzXyzPollRequest;
+
+    const params = new URLSearchParams();
+    params.set('since', String(page.flarum9hzXyzUnreadSince));
+    getDisplayedDiscussionIds(page).forEach((id) => params.append('exclude[]', id));
+
+    page.flarum9hzXyzPollRequest = app
+      .request({
+        method: 'GET',
+        url: `${app.forum.attribute('apiUrl')}/flarum-9hz-xyz/unread-count?${params.toString()}`,
+        timeout: 10000,
+        errorHandler: () => {}, // Suppress Flarum's global alert for background polling failures.
+      })
+      .then((response) => {
+        page.flarum9hzXyzUnreadCount = Number(response.count) || 0;
+        m.redraw();
+      })
+      .catch(() => {
+        // Keep the last successful count; the next interval will retry.
+      })
+      .finally(() => {
+        page.flarum9hzXyzPollRequest = null;
+      });
+
+    return page.flarum9hzXyzPollRequest;
+  }
+
+  function addNewFeedDiscussion(page, discussion) {
+    if (!page || !discussion || typeof discussion.id !== 'function') return;
+
+    const discussions = page.flarum9hzXyzNewDiscussions || (page.flarum9hzXyzNewDiscussions = []);
+    const id = String(discussion.id());
+    if (!discussions.some((item) => String(item.id()) === id)) discussions.push(discussion);
+
+    sortNewFeedDiscussions(page);
+    m.redraw();
+  }
+
+  function getFeedSortOrder() {
+    const sortKey = searchState.params().sort || 'newest';
+    const sortMap = app.discussions.sortMap();
+
+    return sortMap[sortKey] || sortMap.newest || '-createdAt';
+  }
+
+  function sortNewFeedDiscussions(page) {
+    if (!page.flarum9hzXyzNewDiscussions) return;
+
+    const sortOrder = getFeedSortOrder();
+    const descending = sortOrder.startsWith('-');
+    const field = descending ? sortOrder.slice(1) : sortOrder;
+
+    function valueOf(discussion) {
+      const accessor = discussion[field];
+      const value = typeof accessor === 'function' ? accessor.call(discussion) : accessor;
+
+      if (value instanceof Date) return value.getTime();
+
+      const number = Number(value);
+      return Number.isFinite(number) ? number : 0;
+    }
+
+    page.flarum9hzXyzNewDiscussions.sort((left, right) => {
+      const difference = valueOf(left) - valueOf(right);
+      if (difference) return descending ? -difference : difference;
+
+      return descending ? Number(right.id()) - Number(left.id()) : Number(left.id()) - Number(right.id());
+    });
+  }
+
+  function loadUnreadDiscussions(page) {
+    if (page.flarum9hzXyzUnreadLoading) return;
+
+    page.flarum9hzXyzUnreadLoading = true;
+    m.redraw();
+
+    const batch = [];
+    const loadedIds = getDisplayedDiscussionIds(page);
+    const since = page.flarum9hzXyzUnreadSince;
+    const batchSize = 20;
+
+    function loadPage(offset) {
+      return app.store
+        .find('discussions', {
+          filter: { unread: '1' },
+          sort: getFeedSortOrder(),
+          page: { limit: batchSize, offset },
+          include: 'user,lastPostedUser,tags,firstPost,firstPost.likes',
+        })
+        .then((results) => {
+          let foundOlderDiscussion = false;
+
+          results.forEach((discussion) => {
+            const lastPostedAt = discussion.lastPostedAt();
+            if (!lastPostedAt || lastPostedAt.getTime() <= since) {
+              foundOlderDiscussion = true;
+              return;
+            }
+
+            const id = String(discussion.id());
+            if (!loadedIds.has(id)) {
+              loadedIds.add(id);
+              batch.push(discussion);
+            }
+          });
+
+          if (
+            batch.length >= batchSize ||
+            foundOlderDiscussion ||
+            !results.payload?.links?.next ||
+            results.length === 0
+          ) {
+            return;
+          }
+
+          return loadPage(offset + results.length);
+        });
+    }
+
+    return loadPage(0)
+      .then(() => {
+        batch.forEach((discussion) => addNewFeedDiscussion(page, discussion));
+        return pollUnreadDiscussionCount(page);
+      })
+      .catch((error) => {
+        console.error('Unable to load new discussions.', error);
+        app.alerts.show({ type: 'error' }, '加载新消息失败，请稍后重试。');
+      })
+      .finally(() => {
+        page.flarum9hzXyzUnreadLoading = false;
+        m.redraw();
+      });
+  }
+
+  function initializeHomeComposer(page) {
+    if (
+      !isHomepage() ||
+      !app.session.user ||
+      page.flarum9hzXyzComposerState ||
+      page.flarum9hzXyzComposerLoading ||
+      page.flarum9hzXyzComposerFailed
+    ) {
+      return;
+    }
+
+    function setDefaultTag() {
+      const tag = app.store.all('tags').find((candidate) => candidate.slug() === 'news');
+
+      if (!tag) {
+        page.flarum9hzXyzComposerFailed = true;
+        app.alerts.show({ type: 'error' }, '无法找到默认标签“大杂烩”（news），请检查标签设置。');
+        return;
+      }
+
+      const composer = new ComposerState();
+      composer.fields.tags = [tag];
+      composer.load(loadDiscussionComposer, { user: app.session.user });
+      page.flarum9hzXyzDefaultTag = tag;
+      page.flarum9hzXyzComposerState = composer;
+      m.redraw();
+    }
+
+    const tag = app.store.all('tags').find((candidate) => candidate.slug() === 'news');
+    if (tag) {
+      const composer = new ComposerState();
+      composer.fields.tags = [tag];
+      composer.load(loadDiscussionComposer, { user: app.session.user });
+      page.flarum9hzXyzDefaultTag = tag;
+      page.flarum9hzXyzComposerState = composer;
+      return;
+    }
+
+    page.flarum9hzXyzComposerLoading = true;
+    app.tagList.load(['parent']).then(
+      () => {
+        page.flarum9hzXyzComposerLoading = false;
+        setDefaultTag();
+      },
+      (error) => {
+        page.flarum9hzXyzComposerLoading = false;
+        page.flarum9hzXyzComposerFailed = true;
+        if (typeof error?.status === 'number') return;
+        throw error;
+      }
+    );
+  }
+
+  function updateHomeComposerOverlay(composer) {
+    const appRoot = document.getElementById('app');
+    const composerRoot = document.getElementById('composer');
+    const isOpen = composer.isVisible();
+
+    if (appRoot) appRoot.classList.toggle('Flarum9HzXyz-homeComposerOpen', isOpen);
+    if (!composerRoot) return;
+
+    composerRoot.setAttribute('aria-hidden', String(!isOpen));
+    if (isOpen) {
+      composerRoot.setAttribute('role', 'dialog');
+      composerRoot.setAttribute('aria-modal', 'true');
+      composerRoot.setAttribute('aria-label', '发帖');
+    } else {
+      composerRoot.removeAttribute('role');
+      composerRoot.removeAttribute('aria-modal');
+      composerRoot.removeAttribute('aria-label');
+    }
+  }
+
+  function extractPlainText(html) {
+    const temp = document.createElement('div');
+    temp.innerHTML = html || '';
+    return (temp.textContent || temp.innerText || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function truncateHtmlAtCharacterLimit(html, limit) {
+    const container = document.createElement('div');
+    container.innerHTML = html || '';
+
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        return node.parentElement && node.parentElement.closest('script, style')
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let characterCount = 0;
+    let started = false;
+    let inWhitespace = false;
+    let cutoffNode = null;
+    let cutoffOffset = 0;
+
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const text = node.nodeValue || '';
+
+      for (let offset = 0; offset < text.length; offset++) {
+        if (/\s/.test(text[offset])) {
+          if (!started || inWhitespace) continue;
+          inWhitespace = true;
+        } else {
+          started = true;
+          inWhitespace = false;
+        }
+
+        characterCount++;
+        if (characterCount === limit) {
+          cutoffNode = node;
+          cutoffOffset = offset + 1;
+          break;
+        }
+      }
+
+      if (cutoffNode) break;
+    }
+
+    if (!cutoffNode) return container.innerHTML;
+
+    cutoffNode.nodeValue = `${(cutoffNode.nodeValue || '')
+      .slice(0, cutoffOffset)
+      .replace(/\s+$/, '')}…`;
+
+    let currentNode = cutoffNode;
+    while (currentNode && currentNode !== container) {
+      let sibling = currentNode.nextSibling;
+      while (sibling) {
+        const nextSibling = sibling.nextSibling;
+        if (sibling.nodeType !== Node.ELEMENT_NODE || sibling.tagName !== 'SCRIPT') {
+          sibling.parentNode.removeChild(sibling);
+        }
+        sibling = nextSibling;
+      }
+      currentNode = currentNode.parentNode;
+    }
+
+    return container.innerHTML;
+  }
+
+  function formatTime(date) {
+    if (!date) return '';
+    if (typeof humanTime === 'function') {
+      return humanTime(date);
+    }
+    return date.toLocaleString ? date.toLocaleString() : String(date);
+  }
+
+  function resizeTextEditor(editor) {
+    const textarea =
+      editor instanceof HTMLTextAreaElement ? editor : editor.querySelector('.TextEditor-editor');
+
+    if (!textarea) return;
+
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.max(textarea.scrollHeight, 64)}px`;
+  }
+
+  function postNumber(post) {
+    return Number(typeof post.number === 'function' ? post.number() : 0);
+  }
+
+  function getReplyCount(discussion) {
+    return Number(typeof discussion.replyCount === 'function' ? discussion.replyCount() : 0);
+  }
+
+  function redrawDiscussionItem(item) {
+    if (item.subtree && typeof item.subtree.invalidate === 'function') {
+      item.subtree.invalidate();
+    }
+
+    m.redraw();
+  }
+
+  function initializeReplyState(item, discussion) {
+    const replyCount = getReplyCount(discussion);
+    if (!item.flarum9hzXyzReplyState) {
+      item.flarum9hzXyzReplyState = {
+        posts: [],
+        visibleCount: 5,
+        nextOffset: 0,
+        loaded: false,
+        loading: false,
+        error: false,
+        hasMore: false,
+        replyCount,
+        localPostsCreated: 0,
+      };
+    } else {
+      item.flarum9hzXyzReplyState.replyCount = Math.max(item.flarum9hzXyzReplyState.replyCount, replyCount);
+    }
+
+    return item.flarum9hzXyzReplyState;
+  }
+
+  function addReplies(state, posts) {
+    const existingIds = new Set(state.posts.map((post) => String(post.id())));
+
+    posts.forEach((post) => {
+      if (postNumber(post) > 1 && !existingIds.has(String(post.id()))) {
+        existingIds.add(String(post.id()));
+        state.posts.push(post);
+      }
+    });
+
+    state.posts.sort((a, b) => postNumber(b) - postNumber(a));
+  }
+
+  function loadReplies(item, discussion) {
+    const state = initializeReplyState(item, discussion);
+    if (state.loading) return;
+
+    const initialLoad = !state.loaded;
+    const offset = initialLoad ? 0 : state.nextOffset;
+    const limit = initialLoad ? 6 : 5;
+    const localPostsCreated = state.localPostsCreated;
+    state.loading = true;
+    state.error = false;
+    redrawDiscussionItem(item);
+
+    return app.store
+      .find('posts', {
+        filter: { discussion: discussion.id() },
+        sort: '-number',
+        page: { limit, offset },
+      })
+      .then(
+        (posts) => {
+          state.loading = false;
+          state.loaded = true;
+          addReplies(state, posts);
+          state.nextOffset = offset + posts.length + (state.localPostsCreated - localPostsCreated);
+          state.hasMore = posts.length === limit && state.posts.length < state.replyCount;
+          state.visibleCount = initialLoad ? Math.min(5, state.posts.length) : state.posts.length;
+          redrawDiscussionItem(item);
+        },
+        (error) => {
+          state.loading = false;
+          state.error = true;
+          redrawDiscussionItem(item);
+
+          if (typeof error?.status !== 'number') throw error;
+        }
+      );
+  }
+
+  function showMoreReplies(item, discussion) {
+    const state = initializeReplyState(item, discussion);
+    if (state.loading) return;
+
+    if (!state.hasMore || state.posts.length >= state.replyCount) {
+      state.visibleCount = state.posts.length;
+      redrawDiscussionItem(item);
+      return;
+    }
+
+    loadReplies(item, discussion);
+  }
+
+  function toggleReplyPanel(item, discussion) {
+    if (!app.session.user) {
+      showLoginModal();
+      return;
+    }
+
+    if (typeof discussion.canReply === 'function' && !discussion.canReply()) return;
+
+    if (item.flarum9hzXyzReplyTargetPostId) {
+      const currentContent = item.flarum9hzXyzReplyComposer.fields.content() || '';
+      const previousMention = item.flarum9hzXyzReplyMention || '';
+      item.flarum9hzXyzReplyPrefill =
+        previousMention && currentContent.startsWith(previousMention)
+          ? currentContent.slice(previousMention.length)
+          : currentContent;
+      item.flarum9hzXyzReplyComposer.fields.content(item.flarum9hzXyzReplyPrefill);
+      item.flarum9hzXyzReplyMention = '';
+      item.flarum9hzXyzReplyTargetPostId = null;
+    }
+
+    item.flarum9hzXyzReplyOpen = !item.flarum9hzXyzReplyOpen;
+    redrawDiscussionItem(item);
+    if (!item.flarum9hzXyzReplyOpen) return;
+
+    item.flarum9hzXyzReplyComposer = item.flarum9hzXyzReplyComposer || new ComposerState();
+    const state = initializeReplyState(item, discussion);
+    if (!state.loaded && !state.loading) loadReplies(item, discussion);
+  }
+
+  // Inline reply editor used inside the homepage reply panel (`createReplyPanel`).
+  // It reuses Flarum's TextEditor with the composer state stored on the card item,
+  // so drafts, mentions and submission behave like the core composer.
+  // Card items are redrawn through Flarum's SubtreeRetainer, which ignores the
+  // extra `m.redraw.sync()` that TextEditor relies on to swap its loading spinner
+  // for the textarea. Start without the loading phase so the editor container is
+  // in the first render and `TextEditor.onbuild` can build the textarea in place.
+  class InlineReplyTextEditor extends TextEditor {
+    oninit(vnode) {
+      super.oninit(vnode);
+      this.loading = false;
+    }
+  }
+
+  class InlineReplyComposer extends Component {
+    oninit(vnode) {
+      super.oninit(vnode);
+
+      this.composer = this.attrs.composer;
+      this.submitting = false;
+      this.editor = null;
+      this.composer.fields.content(this.attrs.originalContent || '');
+    }
+
+    onremove() {
+      if (!this.editor) return;
+
+      if (this.composer && this.composer.editor === this.editor) {
+        this.composer.editor = null;
+        this.editor.destroy();
+      }
+
+      this.editor = null;
+    }
+
+    view() {
+      return m('div.ComposerBody.Flarum9HzXyz-inlineReplyEditorBody', [
+        m(InlineReplyTextEditor, {
+          composer: this.composer,
+          submitLabel: this.attrs.submitLabel || '发布',
+          placeholder: this.attrs.placeholder || '写下你的回复…',
+          disabled: this.submitting,
+          value: this.composer.fields.content(),
+          onchange: this.composer.fields.content,
+          onsubmit: this.onsubmit.bind(this),
+          onTextEditorBuilt: () => {
+            this.editor = this.composer.editor;
+            const textarea = this.element && this.element.querySelector('.TextEditor-editor');
+            if (textarea) resizeTextEditor(textarea);
+          },
+        }),
+      ]);
+    }
+
+    onsubmit() {
+      const content = this.composer.fields.content();
+      if (this.submitting || !content || !content.trim()) return;
+
+      this.submitting = true;
+      if (typeof this.attrs.redrawCard === 'function') {
+        this.attrs.redrawCard();
+      } else {
+        m.redraw();
+      }
+
+      app.store
+        .createRecord('posts')
+        .save({
+          content,
+          relationships: { discussion: this.attrs.discussion },
+        })
+        .then(
+          (post) => {
+            this.submitting = false;
+            if (typeof this.attrs.onPosted === 'function') {
+              this.attrs.onPosted(post);
+            } else {
+              m.redraw();
+            }
+          },
+          (error) => {
+            this.submitting = false;
+            if (typeof this.attrs.redrawCard === 'function') {
+              this.attrs.redrawCard();
+            } else {
+              m.redraw();
+            }
+
+            if (typeof error?.status === 'number') return;
+            throw error;
+          }
+        );
+    }
+  }
+
+  function createReplyPanel(item, discussion) {
+    const state = initializeReplyState(item, discussion);
+    const replyComposer = item.flarum9hzXyzReplyComposer;
+
+    function renderReplyEditor(isReplyTo) {
+      return m(
+        `div.Flarum9HzXyz-inlineReplyEditor${isReplyTo ? '.Flarum9HzXyz-replyToEditor' : ''}`,
+        {
+          oncreate: (vnode) => resizeTextEditor(vnode.dom),
+          oninput: (event) => {
+            if (event.target.matches('.TextEditor-editor')) resizeTextEditor(event.target);
+          },
+        },
+        m(InlineReplyComposer, {
+          key: `${item.flarum9hzXyzReplyComposerVersion || 0}-${item.flarum9hzXyzReplyTargetPostId || 'general'}`,
+          composer: replyComposer,
+          discussion,
+          user: app.session.user,
+          originalContent: item.flarum9hzXyzReplyPrefill || '',
+          submitLabel: '发布',
+          redrawCard: () => redrawDiscussionItem(item),
+          onPosted: (post) => {
+            addReplies(state, [post]);
+            state.replyCount = Math.max(state.replyCount + 1, getReplyCount(discussion));
+            state.visibleCount = Math.max(state.visibleCount, Math.min(5, state.posts.length));
+            state.localPostsCreated++;
+            if (state.loaded) state.nextOffset++;
+            state.hasMore = state.posts.length < state.replyCount && state.hasMore;
+            item.flarum9hzXyzReplyComposer.clear();
+            item.flarum9hzXyzReplyTargetPostId = null;
+            item.flarum9hzXyzReplyMention = '';
+            item.flarum9hzXyzReplyPrefill = '';
+            item.flarum9hzXyzReplyComposerVersion = (item.flarum9hzXyzReplyComposerVersion || 0) + 1;
+            redrawDiscussionItem(item);
+          },
+        })
+      );
+    }
+
+    function renderReplies() {
+      const visibleReplies = state.posts.slice(0, state.visibleCount);
+      const replyItems = visibleReplies.map((post) => {
+        const replyUser = typeof post.user === 'function' ? post.user() : null;
+        const replyUserUrl = replyUser ? app.route.user(replyUser) : null;
+        const contentHtml = typeof post.contentHtml === 'function' ? post.contentHtml() : '';
+        const postId = String(post.id());
+
+        return m('div.Flarum9HzXyz-replyItem', { key: postId }, [
+          m('div.Flarum9HzXyz-replyHeader', [
+            replyUser
+              ? m(
+                  Link,
+                  { href: replyUserUrl, className: 'Flarum9HzXyz-replyAvatarLink' },
+                  m(Avatar, { user: replyUser, className: 'Flarum9HzXyz-replyAvatar' })
+                )
+              : null,
+            replyUser
+              ? m(Link, { href: replyUserUrl, className: 'Flarum9HzXyz-replyAuthor' }, replyUser.displayName())
+              : m('span.Flarum9HzXyz-replyAuthor', '未知用户'),
+            m('span.Flarum9HzXyz-replyTime', formatTime(typeof post.createdAt === 'function' ? post.createdAt() : null)),
+            m(
+              'button.Button.Button--link.Flarum9HzXyz-replyTo',
+              {
+                type: 'button',
+                onclick: (event) => {
+                  event.stopPropagation();
+
+                  if (!app.session.user) {
+                    showLoginModal();
+                    return;
+                  }
+                  if (typeof discussion.canReply === 'function' && !discussion.canReply()) return;
+
+                  item.flarum9hzXyzReplyComposer = item.flarum9hzXyzReplyComposer || new ComposerState();
+                  const currentContent = item.flarum9hzXyzReplyComposer.fields.content() || '';
+                  const previousMention = item.flarum9hzXyzReplyMention || '';
+                  const remainingContent =
+                    previousMention && currentContent.startsWith(previousMention)
+                      ? currentContent.slice(previousMention.length)
+                      : currentContent;
+                  const mention = `${app.mentionFormats.mentionable('post').replacement(post)} `;
+                  item.flarum9hzXyzReplyMention = mention;
+                  item.flarum9hzXyzReplyPrefill = `${mention}${remainingContent}`;
+                  item.flarum9hzXyzReplyComposer.fields.content(item.flarum9hzXyzReplyPrefill);
+
+                  item.flarum9hzXyzReplyTargetPostId = postId;
+                  item.flarum9hzXyzReplyOpen = true;
+                  const card = event.currentTarget.closest('.Flarum9HzXyz-cardItem');
+                  redrawDiscussionItem(item);
+
+                  const replyState = initializeReplyState(item, discussion);
+                  if (!replyState.loaded && !replyState.loading) loadReplies(item, discussion);
+
+                  window.requestAnimationFrame(() => {
+                    const editor = card?.querySelector(
+                      '.Flarum9HzXyz-replyToEditor .TextEditor-editor'
+                    );
+                    if (!editor) return;
+                    editor.focus();
+                    editor.setSelectionRange(editor.value.length, editor.value.length);
+                  });
+                },
+              },
+              '回复TA'
+            ),
+          ]),
+          m(
+            'div.Flarum9HzXyz-replyContent.Post-body',
+            {
+              oncreate: (vnode) => processPostBody(vnode.dom),
+              onupdate: (vnode) => processPostBody(vnode.dom),
+            },
+            m.trust(contentHtml || '')
+          ),
+          item.flarum9hzXyzReplyTargetPostId === postId ? renderReplyEditor(true) : null,
+        ]);
+      });
+
+      const controls = [];
+      if (state.loading) {
+        controls.push(
+          m(
+            'div.Flarum9HzXyz-replyStatus',
+            { key: 'loading' },
+            state.loaded ? '正在加载更多回复…' : '正在加载回复…'
+          )
+        );
+      } else if (state.error) {
+        controls.push(
+          m(
+            'button.Button.Button--link.Flarum9HzXyz-replyMore',
+            {
+              key: 'error',
+              type: 'button',
+              onclick: () => loadReplies(item, discussion),
+            },
+            '加载回复失败，点击重试'
+          )
+        );
+      } else if (state.visibleCount < state.posts.length || state.hasMore) {
+        controls.push(
+          m(
+            'button.Button.Button--link.Flarum9HzXyz-replyMore',
+            {
+              key: 'more',
+              type: 'button',
+              onclick: () => showMoreReplies(item, discussion),
+            },
+            '更多回复'
+          )
+        );
+      } else if (state.loaded && state.posts.length === 0) {
+        controls.push(m('div.Flarum9HzXyz-replyStatus', { key: 'empty' }, '暂无回复'));
+      }
+
+      return m('div.Flarum9HzXyz-replyList', [...replyItems, ...controls]);
+    }
+
+    const replyCount = Math.max(getReplyCount(discussion), state.replyCount);
+    state.replyCount = replyCount;
+
+    return m('div.Flarum9HzXyz-replyPanel', [
+      item.flarum9hzXyzReplyTargetPostId ? null : renderReplyEditor(false),
+      renderReplies(),
+    ]);
+  }
+
+  extend(IndexPage.prototype, 'view', function (vnode) {
+    if (!vnode) return;
+
+    const classNames = new Set((vnode.attrs?.className || '').split(/\s+/).filter(Boolean));
+    classNames.delete('Flarum9HzXyz-homeIndex');
+    if (isHomepage()) classNames.add('Flarum9HzXyz-homeIndex');
+
+    vnode.attrs = Object.assign({}, vnode.attrs || {}, {
+      className: [...classNames].join(' '),
+    });
+
+    if (isHomepage()) moveHomepageComposerAndWrapFeed(vnode);
+  });
+
+  extend(IndexPage.prototype, 'oninit', function () {
+    initializeHomeComposer(this);
+    initializeUnreadPolling(this);
+    if (isHomepage()) {
+      flarum9hzXyzIndexPage = this;
+      this.flarum9hzXyzDiscussionParamsKey = JSON.stringify(searchState.params());
+      this.flarum9hzXyzInitialDefaultSortRefresh = !app.initialRoute && !m.route.param('sort');
+    }
+  });
+
+  extend(IndexPage.prototype, 'onupdate', function () {
+    if (isHomepage()) synchronizeHomepageDiscussionList(this);
+  });
+
+  extend(IndexPage.prototype, 'onremove', function () {
+    if (this.flarum9hzXyzPollTimer) {
+      window.clearInterval(this.flarum9hzXyzPollTimer);
+      this.flarum9hzXyzPollTimer = null;
+    }
+    if (this.flarum9hzXyzToolbarMutationObserver) {
+      this.flarum9hzXyzToolbarMutationObserver.disconnect();
+      this.flarum9hzXyzToolbarMutationObserver = null;
+    }
+    if (this.flarum9hzXyzToolbarResizeObserver) {
+      this.flarum9hzXyzToolbarResizeObserver.disconnect();
+      this.flarum9hzXyzToolbarResizeObserver = null;
+    }
+    if (this.flarum9hzXyzToolbarResizeHandler) {
+      window.removeEventListener('resize', this.flarum9hzXyzToolbarResizeHandler);
+      this.flarum9hzXyzToolbarResizeHandler = null;
+    }
+    if (this.flarum9hzXyzToolbarPositionFrame) {
+      window.cancelAnimationFrame(this.flarum9hzXyzToolbarPositionFrame);
+      this.flarum9hzXyzToolbarPositionFrame = null;
+    }
+    if (flarum9hzXyzSortScrollRestoreObserver) {
+      flarum9hzXyzSortScrollRestoreObserver.disconnect();
+      flarum9hzXyzSortScrollRestoreObserver = null;
+    }
+    if (flarum9hzXyzSortScrollResizeObserver) {
+      flarum9hzXyzSortScrollResizeObserver.disconnect();
+      flarum9hzXyzSortScrollResizeObserver = null;
+    }
+    if (!isHomepage()) {
+      if (flarum9hzXyzSortScrollRestore) clearHomeSortScrollRestore(flarum9hzXyzSortScrollRestore, false);
+    }
+    if (flarum9hzXyzIndexPage === this) flarum9hzXyzIndexPage = null;
+  });
+
+  extend(IndexPage.prototype, 'setTitle', function () {
+    if (isHomepage()) app.setTitle('');
+  });
+
+  extend(IndexPage.prototype, 'actionItems', function (items) {
+    if (isHomepage()) items.remove('markAllAsRead');
+  });
+
+  extend(IndexPage.prototype, 'oncreate', function () {
+    if (!isHomepage()) return;
+
+    initializeHomeSortScrollRestoration();
+
+    const params = searchState.params();
+    const isPhone = window.matchMedia('(max-width: 767px)').matches;
+
+    if (isPhone && params.sort && params.sort !== 'newest') {
+      app.preloadedApiDocument();
+      params.sort = 'newest';
+      m.route.set(app.route(app.current.get('routeName'), params), null, {
+        replace: true,
+      });
+    }
+
+    if (!params.sort) {
+      app.preloadedApiDocument();
+      params.sort = 'newest';
+      m.route.set(app.route(app.current.get('routeName'), params), null, {
+        replace: true,
+      });
+    }
+
+    if (params.sort === 'newest') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('sort')) {
+        app.preloadedApiDocument();
+        url.searchParams.delete('sort');
+        window.history.replaceState(
+          window.history.state,
+          '',
+          `${url.pathname}${url.search}${url.hash}`
+        );
+      }
+    }
+
+    if (this.flarum9hzXyzInitialDefaultSortRefresh) {
+      app.preloadedApiDocument();
+      app.discussions.refresh(1);
+      this.flarum9hzXyzInitialDefaultSortRefresh = false;
+    }
+
+    initializeHomeToolbarPositioning(this);
+  });
+
+  extend(IndexPage.prototype, 'contentItems', function (items) {
+    if (!isHomepage()) return;
+
+    items.setPriority('toolbar', 107);
+
+    if (app.session.user) initializeHomeComposer(this);
+
+    const page = this;
+    const canStartDiscussion = app.forum.attribute('canStartDiscussion') || !app.session.user;
+    const isPhone = window.matchMedia('(max-width: 767px)').matches;
+
+    function setupComposerDefaults(composer) {
+      if (page.flarum9hzXyzDefaultTag) {
+        composer.fields.tags = [page.flarum9hzXyzDefaultTag];
+      }
+    }
+
+    async function focusHomeComposerEditor(composer) {
+      if (typeof composer.editorReady === 'function') await composer.editorReady();
+
+      window.setTimeout(() => {
+        if (!composer.isVisible()) return;
+
+        const editor = document.querySelector('#composer .TextEditor-editor');
+        if (editor) editor.focus();
+      }, 250);
+    }
+
+    async function openCenterComposer() {
+      if (!app.session.user) {
+        showLoginModal();
+        return;
+      }
+      const composer = page.flarum9hzXyzComposerState;
+      if (!composer) return;
+      if (!composer.bodyMatches('flarum/forum/components/DiscussionComposer')) {
+        await composer.load(loadDiscussionComposer, { user: app.session.user });
+      }
+      setupComposerDefaults(composer);
+      await composer.show();
+      if (isPhone && typeof composer.fullScreen === 'function') {
+        composer.fullScreen();
+      }
+      await focusHomeComposerEditor(composer);
+    }
+
+    items.add(
+      'flarum9hzXyzMobilePostButton',
+      m(
+        'div.Flarum9HzXyz-mobilePostControl',
+        m(
+          'button.Button.Button--primary.Flarum9HzXyz-mobilePostButton',
+          {
+            type: 'button',
+            disabled: !canStartDiscussion || (app.session.user && !page.flarum9hzXyzComposerState),
+            onclick: openCenterComposer,
+          },
+          '发帖'
+        )
+      ),
+      120
+    );
+
+    if (app.session.user) {
+      if (page.flarum9hzXyzUnreadCount > 0) {
+        items.add(
+          'flarum9hzXyzUnreadNotice',
+          m(
+            'button.Button.Flarum9HzXyz-newMessages',
+            {
+              type: 'button',
+              disabled: page.flarum9hzXyzUnreadLoading,
+              onclick: () => loadUnreadDiscussions(page),
+            },
+            page.flarum9hzXyzUnreadLoading
+              ? '正在加载新消息…'
+              : `有 ${page.flarum9hzXyzUnreadCount} 条新的消息，点击查看`
+          ),
+          108
+        );
+      }
+
+      if (page.flarum9hzXyzNewDiscussions && page.flarum9hzXyzNewDiscussions.length) {
+        items.add(
+          'flarum9hzXyzNewDiscussions',
+          m(
+            'div.Flarum9HzXyz-newDiscussions',
+            m(
+              'div.DiscussionList-discussions',
+              page.flarum9hzXyzNewDiscussions.map((discussion) =>
+                m(DiscussionListItem, {
+                  key: `flarum-9hz-xyz-new-${discussion.id()}`,
+                  discussion,
+                  params: app.discussions.getParams(),
+                })
+              )
+            )
+          ),
+          106
+        );
+      }
+    }
+
+    if (!app.session.user || !this.flarum9hzXyzComposerState) return;
+
+    const composer = this.flarum9hzXyzComposerState;
+
+    if (!isPhone) {
+      items.add(
+        'flarum9hzXyzComposerPlaceholder',
+        m(
+          'div.Flarum9HzXyz-composerPlaceholder',
+          {
+            onclick: openCenterComposer,
+          },
+          [
+            app.session.user
+              ? m('div.Flarum9HzXyz-composerPlaceholder-avatar', m(Avatar, { user: app.session.user, className: 'Flarum9HzXyz-avatar' }))
+              : null,
+            m('div.Flarum9HzXyz-composerPlaceholder-input', '说点什么吧'),
+          ]
+        ),
+        110
+      );
+    }
+
+    items.add(
+      'flarum9hzXyzComposerModal',
+      m(
+        'div.Flarum9HzXyz-composerModal',
+        {
+          className: [
+            composer.isVisible() ? 'isOpen' : '',
+            composer.position === ComposerState.Position.FULLSCREEN ? 'isFullScreen' : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
+          role: 'presentation',
+          'aria-hidden': 'true',
+          onclick: (event) => {
+            if (event.target === event.currentTarget) composer.close();
+          },
+          oncreate: (vnode) => {
+            vnode.dom._previousBodyOverflow = document.body.style.overflow;
+            updateHomeComposerOverlay(composer);
+            if (composer.isVisible()) {
+              document.body.style.overflow = 'hidden';
+              scheduleHomeToolbarPositioning(page);
+            }
+          },
+          onupdate: (vnode) => {
+            updateHomeComposerOverlay(composer);
+            const bodyOverflow = composer.isVisible()
+              ? 'hidden'
+              : vnode.dom._previousBodyOverflow || '';
+            if (document.body.style.overflow !== bodyOverflow) {
+              document.body.style.overflow = bodyOverflow;
+              scheduleHomeToolbarPositioning(page);
+            }
+          },
+          onremove: (vnode) => {
+            const appRoot = document.getElementById('app');
+            const composerRoot = document.getElementById('composer');
+            if (appRoot) appRoot.classList.remove('Flarum9HzXyz-homeComposerOpen');
+            if (composerRoot) {
+              composerRoot.setAttribute('aria-hidden', 'true');
+              composerRoot.removeAttribute('role');
+              composerRoot.removeAttribute('aria-modal');
+              composerRoot.removeAttribute('aria-label');
+            }
+            document.body.style.overflow = vnode.dom._previousBodyOverflow || '';
+          },
+        }
+      ),
+      100
+    );
+  });
+
+  extend(Navigation.prototype, 'view', function (vnode) {
+    if (!this.attrs.drawer || !window.matchMedia('(max-width: 767px)').matches) return;
+
+    if (app.session.user) {
+      vnode.children.push(
+        m(NotificationsDropdown, {
+          state: app.notifications,
+          className: 'NotificationsDropdown Flarum9HzXyz-mobileNotifications',
+          buttonClassName: 'Button Button--icon',
+        })
+      );
+    }
+  });
+
+  extend(DiscussionListItem.prototype, 'view', function (vnode) {
+    if (!isHomepage()) return;
+
+    const discussionListItem = this;
+    const discussion = this.attrs.discussion;
+    if (!discussion) return;
+
+    const user = discussion.user();
+    const userProfileUrl = user ? app.route.user(user) : null;
+    const createdAt = discussion.createdAt();
+    const firstPost =
+      typeof discussion.firstPost === 'function' ? discussion.firstPost() : null;
+    const contentHtml = firstPost ? firstPost.contentHtml() : '';
+    const discussionUrl = app.route.discussion(discussion);
+    const discussionTitle = String(discussion.title() || '').trim();
+    const showDiscussionTitle =
+      discussionTitle !== '' && discussionTitle !== String(discussion.id());
+    const titleCharacters = Array.from(discussionTitle);
+    const displayedDiscussionTitle =
+      titleCharacters.length > 30 ? `${titleCharacters.slice(0, 30).join('')}…` : discussionTitle;
+
+    let bodyNode = null;
+
+    if (contentHtml) {
+      const plainText = extractPlainText(contentHtml);
+      const hasImages = /<img\b/i.test(contentHtml);
+      if (plainText || hasImages) {
+        const LIMIT = window.matchMedia('(max-width: 767px)').matches ? 1000 : 400;
+        const isOverLimit = plainText.length > LIMIT;
+
+        bodyNode = isOverLimit
+          ? m(
+              'div.Flarum9HzXyz-excerpt.Post-body',
+              {
+                oncreate: (vnode) => processPostBody(vnode.dom),
+                onupdate: (vnode) => processPostBody(vnode.dom),
+              },
+              [
+                m.trust(truncateHtmlAtCharacterLimit(contentHtml, LIMIT)),
+                m(
+                  'a.Flarum9HzXyz-readMore',
+                  {
+                    href: discussionUrl,
+                    onclick: (e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      m.route.set(discussionUrl);
+                    },
+                  },
+                  '阅读全文'
+                ),
+              ]
+            )
+          : m(
+              'div.Flarum9HzXyz-fullContent.Post-body',
+              {
+                oncreate: (vnode) => processPostBody(vnode.dom),
+                onupdate: (vnode) => processPostBody(vnode.dom),
+              },
+              m.trust(contentHtml)
+            );
+      }
+    }
+
+    const middleNode = m('div.Flarum9HzXyz-middle', [bodyNode]);
+
+    const tags = typeof discussion.tags === 'function' ? discussion.tags() : [];
+    const tagNodes = Array.isArray(tags)
+      ? tags.map((tag) => {
+          const color = typeof tag.color === 'function' ? tag.color() : null;
+
+          return m(
+            Link,
+            {
+              href: app.route.tag(tag),
+              className: 'Flarum9HzXyz-tag',
+              style: color ? { borderColor: color, color } : null,
+            },
+            tag.name()
+          );
+        })
+      : [];
+
+    const replyState = discussionListItem.flarum9hzXyzReplyState;
+    const replyCount = Math.max(getReplyCount(discussion), replyState ? replyState.replyCount : 0);
+    const likesValue = firstPost && typeof firstPost.likes === 'function' ? firstPost.likes() : null;
+    const likes = Array.isArray(likesValue) ? likesValue : [];
+    let isLiked = !!app.session.user && likes.some((like) => like === app.session.user);
+    const likesCount =
+      firstPost && typeof firstPost.likesCount === 'function' ? firstPost.likesCount() : 0;
+    const canLike =
+      !!app.session.user &&
+      firstPost &&
+      typeof firstPost.canLike === 'function' &&
+      firstPost.canLike();
+    const likeRequestPending = discussionListItem.likeRequestPending === true;
+
+    const likeButton = m(
+      'button',
+      {
+        type: 'button',
+        className: `Button Button--link Flarum9HzXyz-actionLink Flarum9HzXyz-likeButton${isLiked ? ' isLiked' : ''}`,
+        disabled: likeRequestPending || (!!app.session.user && !canLike),
+        'aria-label': isLiked ? '取消点赞' : '点赞',
+        'aria-pressed': isLiked,
+        onclick: (e) => {
+          e.stopPropagation();
+
+          if (!app.session.user) {
+            showLoginModal();
+            return;
+          }
+          if (!canLike || !firstPost || discussionListItem.likeRequestPending) return;
+
+          const nextIsLiked = !isLiked;
+          discussionListItem.likeRequestPending = true;
+          discussionListItem.subtree.invalidate();
+          m.redraw();
+
+          return firstPost.save({ isLiked: nextIsLiked }).then(
+            () => {
+              discussionListItem.likeRequestPending = false;
+              discussionListItem.subtree.invalidate();
+              m.redraw();
+            },
+            (error) => {
+              discussionListItem.likeRequestPending = false;
+              discussionListItem.subtree.invalidate();
+              m.redraw();
+
+              if (typeof error?.status === 'number') return;
+              throw error;
+            }
+          );
+        },
+      },
+      [
+        m('i', {
+          className: `${isLiked ? 'fas' : 'far'} fa-thumbs-up`,
+          'aria-hidden': 'true',
+        }),
+        m('span', likesCount),
+      ]
+    );
+
+    const replyButton = m(
+      'button',
+      {
+        type: 'button',
+        className: 'Button Button--link Flarum9HzXyz-actionLink Flarum9HzXyz-replyButton',
+        disabled:
+          !!app.session.user &&
+          typeof discussion.canReply === 'function' &&
+          !discussion.canReply(),
+        'aria-expanded': discussionListItem.flarum9hzXyzReplyOpen === true,
+        onclick: (e) => {
+          e.stopPropagation();
+          toggleReplyPanel(discussionListItem, discussion);
+        },
+      },
+      discussionListItem.flarum9hzXyzReplyOpen ? '收起回复' : `回复 (${replyCount})`
+    );
+
+    const headerNode = m('div.Flarum9HzXyz-header', [
+      m('div.Flarum9HzXyz-author', [
+        user
+          ? m(
+              Link,
+              { href: userProfileUrl, className: 'Flarum9HzXyz-avatarLink' },
+              m(Avatar, { user, className: 'Flarum9HzXyz-avatar' })
+            )
+          : null,
+        user
+          ? m(Link, { href: userProfileUrl, className: 'Flarum9HzXyz-authorName' }, user.displayName())
+          : m('span.Flarum9HzXyz-authorName', '未知用户'),
+        m('span.Flarum9HzXyz-time', formatTime(createdAt)),
+      ]),
+      showDiscussionTitle
+        ? m(Link, { href: discussionUrl, className: 'Flarum9HzXyz-titleLink' }, displayedDiscussionTitle)
+        : null,
+    ]);
+
+    const cardStack = m('div.Flarum9HzXyz-cardStack', [
+      headerNode,
+      middleNode,
+      m(
+        `div.Flarum9HzXyz-actionRow${discussionListItem.flarum9hzXyzReplyOpen ? '.isExpanded' : ''}`,
+        [m('div.Flarum9HzXyz-tags', tagNodes), m('div.Flarum9HzXyz-actions', [likeButton, replyButton])]
+      ),
+      discussionListItem.flarum9hzXyzReplyOpen ? createReplyPanel(discussionListItem, discussion) : null,
+    ]);
+
+    if (!vnode) return;
+
+    vnode.attrs = Object.assign({}, vnode.attrs || {}, {
+      className: `${(vnode.attrs && vnode.attrs.className) || ''} Flarum9HzXyz-cardItem`.trim(),
+    });
+
+    vnode.children = [cardStack];
+  });
+
+});
+
+module.exports = {};
