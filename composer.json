@@ -1,0 +1,40 @@
+{
+    "name": "9hz-xyz/flarum-9hz-xyz",
+    "description": "9号站内容流扩展，提供首页信息流、发帖增强和讨论体验优化。",
+    "type": "flarum-extension",
+    "license": "MIT",
+    "require": {
+        "flarum/core": "^2.1",
+        "flarum/approval": "*",
+        "flarum/likes": "*",
+        "flarum/mentions": "*",
+        "flarum/subscriptions": "*",
+        "flarum/tags": "*",
+        "php": "^8.3"
+    },
+    "autoload": {
+        "psr-4": {
+            "Flarum9HzXyz\\": "src/"
+        }
+    },
+    "support": {
+        "issues": "https://github.com/9hz-xyz/flarum-9hz-xyz/issues",
+        "source": "https://github.com/9hz-xyz/flarum-9hz-xyz"
+    },
+    "extra": {
+        "flarum-extension": {
+            "title": "9hz.xyz",
+            "optional-dependencies": [
+                "fof/formatting"
+            ],
+            "icon": {
+                "image": "icon.png",
+                "backgroundColor": "#2b2b2b",
+                "backgroundPosition": "center",
+                "backgroundRepeat": "no-repeat",
+                "backgroundSize": "80%",
+                "color": "#fff"
+            }
+        }
+    }
+}
