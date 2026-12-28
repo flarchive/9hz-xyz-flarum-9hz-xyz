@@ -2,13 +2,17 @@
 
 > **Read-only archive of released versions of 9hz-xyz/flarum-9hz-xyz.** Not for installation: use [Packagist](https://packagist.org/packages/9hz-xyz/flarum-9hz-xyz) or the [upstream repository](https://github.com/9hz-xyz/flarum-9hz-xyz).
 
-**0** versions archived · Latest: [`v1.2.0`](https://github.com/flarchive/9hz-xyz-flarum-9hz-xyz/tree/archive/v1.2.0) · License: `MIT` · Flarum: `^2.1`
+**5** versions archived · Latest: [`v1.2.0`](https://github.com/flarchive/9hz-xyz-flarum-9hz-xyz/tree/archive/v1.2.0) · License: `MIT` · Flarum: `^2.1`
 
 ## Archived Versions
 
 | Version | Released | Flarum | Source |
 |---|---|---|---|
-| — | — | — | — |
+| `v1.0.1` | 2026-12-25 | `^2.1` | [Browse](https://github.com/flarchive/9hz-xyz-flarum-9hz-xyz/tree/archive/v1.0.1) |
+| `v1.1.0` | 2026-12-27 | `^2.1` | [Browse](https://github.com/flarchive/9hz-xyz-flarum-9hz-xyz/tree/archive/v1.1.0) |
+| `v1.1.1` | 2026-12-27 | `^2.1` | [Browse](https://github.com/flarchive/9hz-xyz-flarum-9hz-xyz/tree/archive/v1.1.1) |
+| `v1.1.2` | 2026-12-28 | `^2.1` | [Browse](https://github.com/flarchive/9hz-xyz-flarum-9hz-xyz/tree/archive/v1.1.2) |
+| `v1.2.0` | 2026-12-28 | `^2.1` | [Browse](https://github.com/flarchive/9hz-xyz-flarum-9hz-xyz/tree/archive/v1.2.0) |
 
 Catalog entry: [packages/9hz-xyz-flarum-9hz-xyz.json](https://github.com/flarchive/archive-index/blob/main/packages/9hz-xyz-flarum-9hz-xyz.json)
 
