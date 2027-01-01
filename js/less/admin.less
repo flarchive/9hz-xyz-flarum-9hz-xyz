@@ -1,0 +1,178 @@
+// The ads editor needs more horizontal room than Flarum's default 640px
+// settings column so its three fields remain readable side by side.
+.SettingsSection:has(.Flarum9HzXyz-rightRailAdsEditor) {
+  --settings-section-body-max-width: 960px;
+
+  > .SettingsSection-header {
+    max-width: 960px;
+  }
+}
+
+.Flarum9HzXyz-rightRailAdsEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+
+  &-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
+  }
+
+  &-heading {
+    min-width: 0;
+  }
+
+  &-title {
+    color: var(--heading-color, var(--text-color));
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  &-add {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  &-list {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  &-item {
+    display: grid;
+    grid-template-columns: minmax(140px, 0.72fr) minmax(220px, 1fr) minmax(220px, 1fr);
+    gap: 14px;
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid var(--control-bg);
+    border-radius: var(--border-radius);
+    background: color-mix(in srgb, var(--body-bg) 88%, var(--control-bg));
+    transition: opacity 0.12s ease, box-shadow 0.12s ease;
+
+    &.isDragging {
+      opacity: 0.55;
+    }
+
+    &.isDropBefore {
+      box-shadow: 0 -3px 0 var(--primary-color);
+    }
+
+    &.isDropAfter {
+      box-shadow: 0 3px 0 var(--primary-color);
+    }
+  }
+
+  &-itemHeader {
+    display: flex;
+    grid-column: ~"1 / -1";
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+    padding-bottom: 2px;
+  }
+
+  &-itemHeaderLeading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  &-dragHandle {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: calc(var(--border-radius) - 2px);
+    color: var(--muted-color);
+    cursor: grab;
+    user-select: none;
+
+    &:hover,
+    &:focus-visible {
+      background: var(--control-bg);
+      color: var(--primary-color);
+    }
+
+    &:active {
+      cursor: grabbing;
+    }
+  }
+
+  &-itemTitle {
+    margin: 0;
+    color: var(--heading-color, var(--text-color));
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  &-remove {
+    flex: 0 0 auto;
+    color: var(--muted-color);
+
+    &:hover,
+    &:focus-visible {
+      color: var(--alert-error-color, #d83e3e);
+    }
+  }
+
+  &-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+
+    > label {
+      color: var(--text-color);
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.35;
+    }
+
+    > .FormControl {
+      box-sizing: border-box;
+      width: 100%;
+      min-width: 0;
+    }
+  }
+
+  &-empty {
+    padding: 28px 20px;
+    border: 1px dashed var(--control-bg);
+    border-radius: var(--border-radius);
+    color: var(--muted-color);
+    text-align: center;
+  }
+}
+
+@media (max-width: 900px) {
+  .Flarum9HzXyz-rightRailAdsEditor {
+    &-item {
+      grid-template-columns: 1fr;
+    }
+  }
+}
+
+@media (max-width: 520px) {
+  .Flarum9HzXyz-rightRailAdsEditor {
+    &-header {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    &-add {
+      align-self: flex-start;
+    }
+  }
+}
